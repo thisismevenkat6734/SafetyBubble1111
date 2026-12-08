@@ -1,416 +1,67 @@
-/*=========================================================
-  SAFETY BUBBLE - SCRIPT.JS V2 (FIXED)
-=========================================================*/
+(() => {
 "use strict";
-
-const $ = (id) => document.getElementById(id);
-
-const loadingScreen = $("loadingScreen");
-const welcomeScreen = $("welcomeScreen");
-const registrationScreen = $("registrationScreen");
-const otpScreen = $("otpScreen");
-const homeScreen = $("homeScreen");
-const profileScreen = $("profileScreen");
-const trustedContactsScreen = $("trustedContactsScreen");
-const volunteerScreen = $("volunteerScreen");
-const timelineScreen = $("timelineScreen");
-const deviceScreen = $("deviceScreen");
-const settingsScreen = $("settingsScreen");
-const mapScreen = $("mapScreen");
-
-const startButton = $("startButton");
-const continueButton = $("continueButton");
-const verifyOtpButton = $("verifyOtpButton");
-const popupButton = $("popupButton");
-
-const popupScreen = $("popupScreen");
-const popupTitle = $("popupTitle");
-const popupMessage = $("popupMessage");
-
-const allScreens = [
-    loadingScreen, welcomeScreen, registrationScreen, otpScreen,
-    homeScreen, profileScreen, trustedContactsScreen, volunteerScreen,
-    timelineScreen, deviceScreen, settingsScreen, mapScreen
-];
-
-const APP = {
-    version: "2.0",
-    user: null,
-    loggedIn: false,
-    latitude: null,
-    longitude: null,
-    firebaseReady: false,
-    currentScreen: "loading",
-    sosActive: false
-};
-
-function showScreen(screen) {
-    allScreens.forEach(item => { if (item) item.classList.add("hideScreen"); });
-    if (screen) {
-        screen.classList.remove("hideScreen");
-        APP.currentScreen = screen.id;
-    }
+const $=id=>document.getElementById(id), STORE="safety-bubble-guest-v1";
+const dialog=$("appDialog"), body=$("dialogBody"), title=$("dialogTitle"), eyebrow=$("dialogEyebrow");
+let toastTimer=null,currentPosition=null;
+const state=loadState();
+function loadState(){try{const raw=localStorage.getItem(STORE),d=raw?JSON.parse(raw):{};return{contacts:Array.isArray(d.contacts)?d.contacts:[],journey:d.journey&&typeof d.journey==="object"?d.journey:null,checklist:d.checklist&&typeof d.checklist==="object"?d.checklist:{},...d};}catch{return{contacts:[],journey:null,checklist:{}};}}
+function saveState(){try{localStorage.setItem(STORE,JSON.stringify(state));return true;}catch{notify("Browser could not save settings. Check device storage.");return false;}}
+function notify(message){const el=$("toast");el.textContent=message;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2800);}
+function openDialog(heading,content,label="SAFETY BUBBLE"){title.textContent=heading;eyebrow.textContent=label;body.innerHTML=content;if(!dialog.open)dialog.showModal();}
+function closeDialog(){if(dialog.open)dialog.close();}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function validPhone(v){return /^[+]?[- 0-9]{7,18}$/.test(v.trim());}
+function updateUI(){
+$("contactStatus").textContent=state.contacts.length?state.contacts.length+" saved":"Not set up";
+$("contactDetail").textContent=state.contacts.length?"Stored on this device only":"Add people you trust";
+$("contactBtn").textContent=state.contacts.length?"Manage":"Add";
+$("journeyStatus").textContent=state.journey?.active?"In progress":"Not active";
+$("journeyDetail").textContent=state.journey?.active?state.journey.destination:"Share a trip with your circle";
+$("journeyBtn").textContent=state.journey?.active?"View":"Start";
+$("locationStatus").textContent=currentPosition?"Available now":"Not shared";
+$("locationDetail").textContent=currentPosition?"Only shared after your action":"Enable only when needed";
+$("locationBtn").textContent=currentPosition?"Refresh":"Enable";
 }
-
-function showPopup(title, message) {
-    if (popupTitle && popupMessage && popupScreen) {
-        popupTitle.textContent = title;
-        popupMessage.textContent = message;
-        popupScreen.classList.remove("hideScreen");
-    }
+function requestLocation(){return new Promise((resolve,reject)=>{if(!navigator.geolocation)return reject(new Error("This browser does not support location."));navigator.geolocation.getCurrentPosition(pos=>{currentPosition={lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:Math.round(pos.coords.accuracy)};updateUI();resolve(currentPosition);},err=>{const m={1:"Location permission was denied. Enable it in browser settings.",2:"Your current location is unavailable.",3:"Location request timed out. Try again."};reject(new Error(m[err.code]||"Unable to get location."));},{enableHighAccuracy:true,timeout:12000,maximumAge:15000});});}
+function mapUrl(p){return"https://maps.google.com/?q="+encodeURIComponent(p.lat+","+p.lng);}
+function shareText(text){if(navigator.share)return navigator.share({title:"Safety Bubble alert",text}).catch(err=>{if(err.name!=="AbortError")notify("Sharing could not be opened.");});if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text).then(()=>notify("Message copied. Choose a trusted person to send it.")).catch(()=>notify("Could not copy. Please copy manually."));notify("Share is not available in this browser.");}
+function contactsMarkup(){if(!state.contacts.length)return"<p>No trusted contacts saved on this device yet.</p>";return state.contacts.map((c,i)=>'<div class="contact-row"><div><strong>'+esc(c.name)+'</strong><small>'+esc(c.phone)+'</small></div><button class="btn btn-secondary" data-remove="'+i+'" type="button">Remove</button></div>').join("");}
+function showContacts(){
+openDialog("Trusted contacts",'<p>Contacts are saved only in this browser on this device; they are not uploaded to a server.</p><div id="contactsList">'+contactsMarkup()+'</div><form id="contactForm"><div class="field"><label for="contactName">Contact name</label><input id="contactName" maxlength="60" required autocomplete="name"></div><div class="field"><label for="contactPhone">Phone number (include country code if needed)</label><input id="contactPhone" type="tel" maxlength="18" required autocomplete="tel"></div><button class="btn btn-good" type="submit">Save contact</button></form><div class="notice">Saving a contact does not notify them. SOS sharing requires your confirmation.</div>');
+body.querySelectorAll("[data-remove]").forEach(btn=>btn.addEventListener("click",()=>{const i=Number(btn.dataset.remove);if(!Number.isInteger(i)||!state.contacts[i])return;state.contacts.splice(i,1);saveState();showContacts();updateUI();}));
+$("contactForm").addEventListener("submit",e=>{e.preventDefault();const name=$("contactName").value.trim(),phone=$("contactPhone").value.trim();if(!name||!validPhone(phone))return notify("Enter a valid name and phone number.");if(state.contacts.some(c=>c.phone===phone))return notify("This number is already saved.");state.contacts.push({name,phone});saveState();showContacts();updateUI();notify("Trusted contact saved on this device.");});
 }
-
-function closePopup() {
-    if (popupScreen) popupScreen.classList.add("hideScreen");
+function showLocation(){
+openDialog("Share your location",'<p>Location is requested only after you press the button. Nothing is sent automatically.</p><div id="locationResult" class="info">Waiting for your action.</div><div class="btn-row"><button id="getLocation" class="btn btn-good" type="button">Get current location</button><button id="shareLocation" class="btn btn-secondary" type="button" disabled>Share location link</button></div><p>Permission is controlled by your browser and device.</p>');
+$("getLocation").addEventListener("click",async()=>{$("locationResult").textContent="Getting location…";try{const p=await requestLocation();$("locationResult").textContent="Location ready. Accuracy approximately "+p.accuracy+" metres. Not shared yet.";$("shareLocation").disabled=false;}catch(e){$("locationResult").textContent=e.message;}});
+$("shareLocation").addEventListener("click",()=>{if(currentPosition)shareText("My current location: "+mapUrl(currentPosition));});
 }
-
-if (popupButton) popupButton.addEventListener("click", closePopup);
-if (startButton) startButton.addEventListener("click", () => showScreen(registrationScreen));
-
-// Firebase configuration
-const firebaseConfig = {
-  apiKey: "AIzaSyCG6g-oPgCij8DWZJRjWWFePHveAq1oKLE",
-  authDomain: "safety-bubble.firebaseapp.com",
-  projectId: "safety-bubble",
-  storageBucket: "safety-bubble.firebasestorage.app",
-  messagingSenderId: "299468562457",
-  appId: "1:299468562457:web:3e564a9a41d2bb71ed8a88",
-  measurementId: "G-60CE4S5JD3"
-};
-
-try {
-    firebase.initializeApp(firebaseConfig);
-    APP.firebaseReady = true;
-} catch (e) {
-    console.error("Firebase init error:", e);
+function showEmergency(){
+openDialog("Emergency actions",'<div class="notice">Use emergency services if you are in immediate danger. This website cannot dispatch police, track you in the background or guarantee delivery.</div><div class="field"><label for="emergencyCountry">Emergency number</label><select id="emergencyCountry"><option value="112">India — 112 (Emergency Response Support System)</option><option value="911">United States / Canada — 911</option><option value="999">United Kingdom — 999</option><option value="">Other — use your local emergency number</option></select></div><div class="btn-row"><a id="callNow" class="btn btn-danger" href="tel:112">Call emergency number</a><button class="btn btn-secondary" id="prepareSOS" type="button">Prepare SOS message</button></div><p>Calls depend on network, SIM and device support.</p>');
+$("emergencyCountry").addEventListener("change",e=>{$("callNow").href=e.target.value?"tel:"+e.target.value:"tel:";});
+$("prepareSOS").addEventListener("click",async()=>{let loc="Location unavailable";try{loc=mapUrl(await requestLocation());}catch{}const list=state.contacts.length?"Saved trusted contacts: "+state.contacts.map(c=>c.name+" ("+c.phone+")").join(", "):"No trusted contacts are saved.";closeDialog();shareText("EMERGENCY: I may need help. Please contact me. My location: "+loc+". "+list);});
 }
-
-const auth = firebase.auth ? firebase.auth() : null;
-const db = firebase.firestore ? firebase.firestore() : null;
-
-const COLLECTION = {
-    users: "users",
-    contacts: "trustedContacts",
-    timeline: "timeline",
-    volunteers: "volunteers"
-};
-
-async function saveUser(data) {
-    if (!db) return false;
-    try {
-        await db.collection(COLLECTION.users).doc(data.mobile).set(data);
-        return true;
-    } catch (error) {
-        console.error(error);
-        showPopup("Error", "Unable to save data.");
-        return false;
-    }
+function showJourney(){
+const active=Boolean(state.journey?.active);
+openDialog(active?"Safe journey in progress":"Start a safe journey",active?'<p>Journey status is stored on this device.</p><div class="info"><strong>Destination:</strong> '+esc(state.journey.destination)+'<br><strong>Expected arrival:</strong> '+esc(state.journey.arrival||"Not specified")+'</div><div class="btn-row"><button id="journeyShare" class="btn btn-good">Share journey details</button><button id="endJourney" class="btn btn-secondary">End journey</button></div><div class="notice">Local reminder only; no background movement tracking or missed-arrival alerts.</div>':'<form id="journeyForm"><div class="field"><label for="destination">Destination</label><input id="destination" required maxlength="100" placeholder="Where are you going?"></div><div class="field"><label for="arrival">Expected arrival (optional)</label><input id="arrival" type="datetime-local"></div><button class="btn btn-good" type="submit">Start journey</button></form><div class="notice">This web build does not monitor movement or send missed-arrival alerts.</div>');
+if(active){$("journeyShare").addEventListener("click",async()=>{let loc="";try{loc="\nCurrent location: "+mapUrl(await requestLocation());}catch{}shareText("I'm travelling to "+state.journey.destination+". Expected arrival: "+(state.journey.arrival||"not specified")+loc);});$("endJourney").addEventListener("click",()=>{state.journey=null;saveState();updateUI();closeDialog();notify("Journey ended on this device.");});}
+else $("journeyForm").addEventListener("submit",e=>{e.preventDefault();const destination=$("destination").value.trim();if(!destination)return;state.journey={active:true,destination,arrival:$("arrival").value||""};saveState();updateUI();showJourney();notify("Journey started on this device.");});
 }
-
-const fullName = $("fullName");
-const mobileNumber = $("mobileNumber");
-const country = $("country");
-const state = $("state");
-const district = $("district");
-const mandal = $("mandal");
-const city = $("city");
-const address = $("address");
-
-function isValidMobile(number) { return /^[6-9]\d{9}$/.test(number); }
-
-function getRegistrationData() {
-    return {
-        fullName: fullName ? fullName.value.trim() : "",
-        mobile: mobileNumber ? mobileNumber.value.trim() : "",
-        country: country ? country.value.trim() : "",
-        state: state ? state.value.trim() : "",
-        district: district ? district.value.trim() : "",
-        mandal: mandal ? mandal.value.trim() : "",
-        city: city ? city.value.trim() : "",
-        address: address ? address.value.trim() : "",
-        createdAt: new Date().toISOString()
-    };
+function showSafetyPlan(){
+const items=[["contacts","I have added trusted people"],["emergency","I know my local emergency number"],["location","I know how to share my current location"],["route","I have planned a safer route"],["charged","My phone has enough battery"],["help","I know a nearby safe place"]];
+openDialog("My safety checklist",'<p>Use this checklist to prepare before travelling.</p>'+items.map(([id,label])=>'<label class="check-row"><input type="checkbox" data-check="'+id+'"'+(state.checklist[id]?" checked":"")+'> '+label+'</label>').join("")+'<div class="info">Saved locally. This is not a safety score and cannot predict risk.</div>');
+body.querySelectorAll("[data-check]").forEach(input=>input.addEventListener("change",()=>{state.checklist[input.dataset.check]=input.checked;saveState();}));
 }
-
-function validateRegistration(data) {
-    if (!data.fullName) { showPopup("Validation", "Enter Full Name"); return false; }
-    if (!isValidMobile(data.mobile)) { showPopup("Validation", "Enter Valid 10-digit Mobile Number"); return false; }
-    if (!data.country || !data.state || !data.district || !data.city) {
-        showPopup("Validation", "Fill required fields"); return false;
-    }
-    return true;
+function showGuide(){openDialog("Help & limitations",'<h3>Available features</h3><p>• Guest access without an account.<br>• Local trusted contacts.<br>• Emergency dialler link.<br>• User-initiated location and sharing.<br>• Manual safe-journey status and checklist.<br>• PWA installation where supported.</p><h3>Not included in this static build</h3><p>• Automatic SMS or background calling.<br>• 24/7 monitoring, AI threat detection or police dispatch.<br>• Background location tracking.<br>• Verified volunteer network.<br>• Guaranteed emergency response or message delivery.</p><div class="notice">For immediate danger, contact your official emergency service. Do not rely on this website as your only safety plan.</div>');}
+function showPrivacy(){
+openDialog("Privacy & device data",'<p><strong>Guest-first:</strong> no login or server profile is required.</p><p><strong>Local storage:</strong> contacts, journey status and checklist choices are stored in this browser using localStorage. Anyone with access to the browser profile may view them.</p><p><strong>Location:</strong> requested only after an action. Kept in page memory unless you choose to share a map link.</p><p><strong>External sharing:</strong> after you choose to share, the receiving app/service handles the content under its own privacy policy.</p><div class="btn-row"><button class="btn btn-secondary" id="exportData">Export local data</button><button class="btn btn-danger" id="clearData">Delete local data</button></div><div class="notice">Deleting local data cannot retract messages or links already shared.</div>');
+$("exportData").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="safety-bubble-local-data.json";a.click();URL.revokeObjectURL(url);});
+$("clearData").addEventListener("click",()=>{if(!confirm("Delete all Safety Bubble data stored in this browser?"))return;localStorage.removeItem(STORE);state.contacts=[];state.journey=null;state.checklist={};updateUI();closeDialog();notify("Local data deleted.");});
 }
-
-async function registerUser() {
-    if (!APP.firebaseReady) { showPopup("Firebase", "Firebase not initialized."); return; }
-    const user = getRegistrationData();
-    if (!validateRegistration(user)) return;
-    if (continueButton) continueButton.disabled = true;
-    const saved = await saveUser(user);
-    if (continueButton) continueButton.disabled = false;
-    if (saved) {
-        APP.user = user;
-        showPopup("Success", "Registration completed successfully.");
-        showScreen(otpScreen);
-    }
-}
-
-let confirmationResult = null;
-let recaptchaVerifier = null;
-
-function initializeRecaptcha() {
-    if (recaptchaVerifier || !auth) return;
-    try {
-        recaptchaVerifier = new firebase.auth.RecaptchaVerifier(continueButton || document.body, { size: "invisible" });
-    } catch (e) { console.error(e); }
-}
-
-async function sendOTP() {
-    if (!APP.user) { showPopup("Registration", "Please complete registration first."); return; }
-    initializeRecaptcha();
-    try {
-        confirmationResult = await auth.signInWithPhoneNumber("+91" + APP.user.mobile, recaptchaVerifier);
-        showScreen(otpScreen);
-        showPopup("OTP Sent", "Verification code sent successfully.");
-    } catch (error) {
-        showPopup("OTP Error", error.message || "Failed to send OTP.");
-    }
-}
-
-function getOTP() {
-    return [$("otp1")?.value, $("otp2")?.value, $("otp3")?.value, $("otp4")?.value, $("otp5")?.value, $("otp6")?.value].join("");
-}
-
-async function verifyOTP() {
-    if (!confirmationResult) { showPopup("OTP", "Please request OTP first."); return; }
-    const code = getOTP();
-    if (code.length !== 6) { showPopup("OTP", "Enter 6 digit OTP."); return; }
-    try {
-        const result = await confirmationResult.confirm(code);
-        APP.loggedIn = true;
-        APP.firebaseUser = result.user;
-        saveSession();
-        openHome();
-        showPopup("Welcome", "Mobile number verified successfully.");
-    } catch (error) {
-        showPopup("Invalid OTP", "Verification failed.");
-    }
-}
-
-const resendOtpEl = $("resendOtp");
-if (resendOtpEl) resendOtpEl.addEventListener("click", sendOTP);
-if (continueButton) continueButton.addEventListener("click", async () => { await registerUser(); await sendOTP(); });
-if (verifyOtpButton) verifyOtpButton.addEventListener("click", async () => { await verifyOTP(); });
-
-const userName = $("userName");
-const profileName = $("profileName");
-const profileMobile = $("profileMobile");
-const profileCountry = $("profileCountry");
-const profileState = $("profileState");
-const profileDistrict = $("profileDistrict");
-const profileMandal = $("profileMandal");
-const profileCity = $("profileCity");
-const profileAddress = $("profileAddress");
-
-const currentLocation = $("currentLocation");
-const gpsStatus = $("gpsStatus");
-const batteryStatus = $("batteryStatus");
-const trustedContactsCount = $("trustedContactsCount");
-const safetyScore = $("safetyScore");
-
-function loadUserProfile() {
-    if (!APP.user) return;
-    if (userName) userName.textContent = "Welcome, " + APP.user.fullName;
-    if (profileName) profileName.textContent = APP.user.fullName;
-    if (profileMobile) profileMobile.textContent = APP.user.mobile;
-    if (profileCountry) profileCountry.textContent = APP.user.country;
-    if (profileState) profileState.textContent = APP.user.state;
-    if (profileDistrict) profileDistrict.textContent = APP.user.district;
-    if (profileMandal) profileMandal.textContent = APP.user.mandal;
-    if (profileCity) profileCity.textContent = APP.user.city;
-    if (profileAddress) profileAddress.textContent = APP.user.address;
-}
-
-function initializeDashboard() {
-    if (gpsStatus) gpsStatus.textContent = "Checking...";
-    if (currentLocation) currentLocation.textContent = "Detecting...";
-    if (trustedContactsCount) trustedContactsCount.textContent = "0";
-    if (safetyScore) safetyScore.textContent = "100";
-    loadUserProfile();
-    getCurrentLocation();
-    loadSafePlaces();
-}
-
-function openHome() {
-    APP.loggedIn = true;
-    showScreen(homeScreen);
-    initializeDashboard();
-}
-
-let map = null;
-let userMarker = null;
-
-function getCurrentLocation() {
-    if (!navigator.geolocation) {
-        if (gpsStatus) gpsStatus.textContent = "Unsupported";
-        return;
-    }
-    if (gpsStatus) gpsStatus.textContent = "Locating...";
-    navigator.geolocation.getCurrentPosition(position => {
-        APP.latitude = position.coords.latitude;
-        APP.longitude = position.coords.longitude;
-        if (gpsStatus) gpsStatus.textContent = "Connected";
-        if (currentLocation) currentLocation.textContent = APP.latitude.toFixed(6) + ", " + APP.longitude.toFixed(6);
-        initializeMap();
-    }, error => {
-        if (gpsStatus) gpsStatus.textContent = "Failed";
-        if (currentLocation) currentLocation.textContent = "Unavailable";
-    }, { enableHighAccuracy: true });
-}
-
-function initializeMap() {
-    if (!window.L || !$("liveMapContainer")) return;
-    if (map) { map.remove(); map = null; }
-    try {
-        map = L.map("liveMapContainer").setView([APP.latitude, APP.longitude], 16);
-        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(map);
-        userMarker = L.marker([APP.latitude, APP.longitude]).addTo(map).bindPopup("You are here").openPopup();
-    } catch (e) { console.error(e); }
-}
-
-const viewMapBtn = $("viewMapButton");
-if (viewMapBtn) viewMapBtn.addEventListener("click", () => {
-    showScreen(mapScreen);
-    setTimeout(() => { if (map) map.invalidateSize(); }, 300);
-});
-
-const safePlacesList = $("safePlacesList");
-async function loadSafePlaces() {
-    if (!safePlacesList || APP.latitude === null) return;
-    safePlacesList.innerHTML = "<p>Searching nearby safe places...</p>";
-    try {
-        const query = `[out:json];(node(around:3000,${APP.latitude},${APP.longitude})["amenity"="police"];node(around:3000,${APP.latitude},${APP.longitude})["amenity"="hospital"];);out;`;
-        const res = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: query });
-        const data = await res.json();
-        safePlacesList.innerHTML = "";
-        (data.elements || []).slice(0, 5).forEach(place => {
-            const div = document.createElement("div");
-            div.className = "timelineCard";
-            div.innerHTML = `<h3>${place.tags?.name || "Safe Location"}</h3><p>${place.tags?.amenity || "facility"}</p>`;
-            safePlacesList.appendChild(div);
-        });
-    } catch (e) { safePlacesList.innerHTML = "<p>Unable to load places.</p>"; }
-}
-
-let trustedContacts = [];
-const trustedContactsList = $("trustedContactsList");
-
-async function loadTrustedContacts() {
-    if (!APP.user || !db) return;
-    try {
-        const snap = await db.collection(COLLECTION.contacts).doc(APP.user.mobile).collection("list").get();
-        trustedContacts = [];
-        snap.forEach(doc => trustedContacts.push(doc.data()));
-        if (trustedContactsCount) trustedContactsCount.textContent = trustedContacts.length;
-        renderTrustedContacts();
-    } catch (e) { console.error(e); }
-}
-
-function renderTrustedContacts() {
-    if (!trustedContactsList) return;
-    trustedContactsList.innerHTML = "";
-    if (trustedContacts.length === 0) {
-        trustedContactsList.innerHTML = `<div class="dailyQuote"><h3>No Trusted Contacts</h3><p>Add your first trusted contact.</p></div>`;
-        return;
-    }
-    trustedContacts.forEach(contact => {
-        const card = document.createElement("div");
-        card.className = "timelineCard";
-        card.innerHTML = `<h3>${contact.name}</h3><p>${contact.mobile}</p>`;
-        trustedContactsList.appendChild(card);
-    });
-}
-
-const addContactCard = $("addTrustedContactCard");
-if (addContactCard) addContactCard.addEventListener("click", async () => {
-    if (!APP.user) { showPopup("Error", "Please login first."); return; }
-    const name = prompt("Contact Name");
-    if (!name) return;
-    const mobile = prompt("Mobile Number");
-    if (!mobile) return;
-    try {
-        await db.collection(COLLECTION.contacts).doc(APP.user.mobile).collection("list").add({ name, mobile, createdAt: Date.now() });
-        showPopup("Success", "Contact Added");
-        loadTrustedContacts();
-    } catch (e) { showPopup("Error", "Failed to add."); }
-});
-
-const sosButton = $("sosButton");
-const activeSOSPanel = $("activeSOSPanel");
-const cancelSOSButton = $("cancelSOSButton");
-
-function startSOS() {
-    if (APP.sosActive) return;
-    APP.sosActive = true;
-    if (activeSOSPanel) activeSOSPanel.classList.remove("hideScreen");
-    if (trustedContacts.length > 0) {
-        const msg = `🚨 EMERGENCY ALERT! I need help. Location: https://maps.google.com/?q=${APP.latitude},${APP.longitude}`;
-        window.location.href = "sms:" + trustedContacts[0].mobile + "?body=" + encodeURIComponent(msg);
-    }
-    showPopup("SOS Activated", "Emergency alerts initiated.");
-}
-
-function cancelSOS() {
-    APP.sosActive = false;
-    if (activeSOSPanel) activeSOSPanel.classList.add("hideScreen");
-    showPopup("SOS Cancelled", "Emergency mode stopped.");
-}
-
-if (sosButton) sosButton.addEventListener("click", startSOS);
-const navSOS = $("navSOS");
-if (navSOS) navSOS.addEventListener("click", startSOS);
-if (cancelSOSButton) cancelSOSButton.addEventListener("click", cancelSOS);
-
-// Navigation
-if ($("navHome")) $("navHome").addEventListener("click", () => showScreen(homeScreen));
-if ($("navProfile")) $("navProfile").addEventListener("click", () => { loadUserProfile(); showScreen(profileScreen); });
-if ($("navContacts")) $("navContacts").addEventListener("click", () => { loadTrustedContacts(); showScreen(trustedContactsScreen); });
-if ($("navLocation")) $("navLocation").addEventListener("click", () => { showScreen(mapScreen); setTimeout(() => map?.invalidateSize(), 300); });
-
-if ($("timelineCard")) $("timelineCard").addEventListener("click", () => showScreen(timelineScreen));
-if ($("volunteerCard")) $("volunteerCard").addEventListener("click", () => showScreen(volunteerScreen));
-if ($("deviceCard")) $("deviceCard").addEventListener("click", () => showScreen(deviceScreen));
-if ($("settingsCard")) $("settingsCard").addEventListener("click", () => showScreen(settingsScreen));
-
-if ($("logoutCard")) $("logoutCard").addEventListener("click", () => {
-    clearSession();
-    APP.loggedIn = false;
-    APP.user = null;
-    showScreen(welcomeScreen);
-    showPopup("Logout", "Logged out successfully.");
-});
-
-function saveSession() {
-    if (APP.user) localStorage.setItem("SafetyBubbleUser", JSON.stringify(APP.user));
-}
-
-function restoreSession() {
-    const saved = localStorage.getItem("SafetyBubbleUser");
-    if (!saved) return false;
-    try {
-        APP.user = JSON.parse(saved);
-        APP.loggedIn = true;
-        openHome();
-        return true;
-    } catch (e) { return false; }
-}
-
-function clearSession() { localStorage.removeItem("SafetyBubbleUser"); }
-
-document.addEventListener("DOMContentLoaded", () => {
-    setTimeout(() => {
-        if (!restoreSession()) {
-            showScreen(welcomeScreen);
-        }
-    }, 1200);
-});
+function bind(id,fn){const el=$(id);if(el)el.addEventListener("click",fn);}
+bind("heroSOS",showEmergency);bind("callCard",showEmergency);bind("setupContacts",showContacts);bind("contactBtn",showContacts);bind("contactsCard",showContacts);bind("locationBtn",showLocation);bind("locationCard",showLocation);bind("journeyBtn",showJourney);bind("journeyCard",showJourney);bind("safetyPlanCard",showSafetyPlan);bind("guideCard",showGuide);bind("settingsBtn",showPrivacy);bind("privacyBtn",showPrivacy);
+bind("appDialog",e=>{if(e.target===dialog)closeDialog();});
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();$("installBtn").hidden=false;$("installBtn").onclick=async()=>{e.prompt();await e.userChoice;$("installBtn").hidden=true;};});
+if("serviceWorker"in navigator&&location.protocol.startsWith("http"))window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+updateUI();
+})();
